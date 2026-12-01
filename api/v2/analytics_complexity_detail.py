@@ -117,9 +117,9 @@ if _API_AVAILABLE:
             available_to_users=True,
         )
         @auth.decorators.check_api({
-            "permissions": ["models.monitoring.tracing.view"],
+            "permissions": [ca.COMPLEXITY_VIEW_PERMISSION],
             "recommended_roles": {
-                c.DEFAULT_MODE: {"admin": True, "editor": True, "viewer": True},
+                c.DEFAULT_MODE: {"admin": True, "editor": True, "viewer": False},
             }
         })
         @api_tools.endpoint_metrics
