@@ -25,6 +25,9 @@ from tools import config as c  # pylint: disable=E0401
 
 from . import _complexity as cx
 
+# Admins and editors only (#7784): its own permission, as models.monitoring.tracing.view also serves viewers
+COMPLEXITY_VIEW_PERMISSION = "models.monitoring.complexity.view"
+
 DAILY = f"{c.POSTGRES_SCHEMA}.entity_complexity_daily"
 RUNS = f"{c.POSTGRES_SCHEMA}.entity_complexity_run"
 STATE = f"{c.POSTGRES_SCHEMA}.entity_complexity_state"
