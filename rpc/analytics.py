@@ -24,6 +24,7 @@ rather than an ORM model of usage_event of its own (#6574).
 from pylon.core.tools import web  # pylint: disable=E0611,E0401
 
 from ..methods import _analytics as an
+from ..methods import _version_names as vn
 
 
 class RPC:  # pylint: disable=E1101,R0903,W0201
@@ -74,3 +75,15 @@ class RPC:  # pylint: disable=E1101,R0903,W0201
         return an.eval_run_breakdown(
             project_id, platform_run_id, date_from, date_to, by_entity=by_entity is True,
         )
+
+    @web.rpc("usage_deleted_version_names", "usage_deleted_version_names")
+    def usage_deleted_version_names(  # pylint: disable=R0913,R0917
+            self, project_id, entity_id, version_ids, dt_from=None, **kwargs,
+    ):  # pylint: disable=W0613
+        """{version_id: name} for versions of one agent or pipeline that elitea_core can no longer name.
+
+        Internal RPC with no authorization of its own: the caller (Run History's filter options) has checked that
+        the user may read the entity. Takes at most 50 version ids and looks back over the retention window
+        unless `dt_from` is given. A version with no usage row in the window is not in the answer.
+        """
+        return vn.ledger_version_names(project_id, entity_id, version_ids, dt_from)

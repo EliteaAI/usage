@@ -17,12 +17,21 @@
 
 """ Version labels for usage analytics (#7033) """
 
+import datetime
 import re
+
+from sqlalchemy import select
 
 from . import _analytics as an
 from . import _skill_analytics as sa
+from ..models.usage_event import UsageEvent
 
 VERSION_SUFFIX = re.compile(an.VERSION_SUFFIX_PATTERN)
+# A little over retention_months (13): usage keeps no older rows, so a wider window only scans more partitions
+LEDGER_WINDOW_DAYS = 400
+MAX_LEDGER_VERSIONS = 50
+# Agents and pipelines are both stored as this entity_type
+APPLICATION_ENTITY_TYPE = "application"
 
 
 def label_versions(project_id, versions):
@@ -68,3 +77,37 @@ def label_skill_versions(project_id, versions):
         names = {item.get("id"): item.get("name") for item in skill.get("versions") or []}
         labels[build_version_key(project_id, version)] = names.get(version["version_id"]) or f"Version #{version['version_id']}"
     return labels
+
+
+def ledger_version_names(project_id, entity_id, version_ids, dt_from=None):
+    """{version_id: name} of versions of one agent or pipeline, read from the names its usage rows carry.
+
+    For elitea_core's Run History filter, which has a version id but no row for it once the version is deleted.
+    A usage row names its entity "<agent name> (<version name>)" and outlives the version, so the version name is
+    the text of the last bracket pair. A version has one name for good (versions are created, never renamed), so one
+    row per version is enough: each version is one `LIMIT 1` lookup on the (project, entity, ts) index, bounded by
+    `dt_from` (default: the retention window) so older partitions are not touched. A version with no row in the window
+    is left out. Read-only; the caller has checked that the user may read the entity.
+    """
+    ids = sorted({int(version_id) for version_id in version_ids or () if version_id is not None})[:MAX_LEDGER_VERSIONS]
+    if not ids:
+        return {}
+    since = dt_from or datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=LEDGER_WINDOW_DAYS)
+    scope = (
+        UsageEvent.project_id == int(project_id),
+        UsageEvent.entity_type == APPLICATION_ENTITY_TYPE,
+        UsageEvent.entity_id == int(entity_id),
+        UsageEvent.ts >= since,
+    )
+    names = [
+        select(UsageEvent.entity_name).where(*scope, UsageEvent.entity_version_id == version_id).limit(1)
+        .scalar_subquery().label(f"v{version_id}")
+        for version_id in ids
+    ]
+    row = an.fetch_one(select(*names)) or {}
+    found = {}
+    for version_id in ids:
+        suffix = VERSION_SUFFIX.search(row.get(f"v{version_id}") or "")
+        if suffix and suffix.group(1).strip():
+            found[version_id] = suffix.group(1).strip()
+    return found
