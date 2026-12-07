@@ -162,6 +162,11 @@ class FakeLockConnection:
 
     def __init__(self, acquired=True):
         self.acquired = acquired
+        self.options = {}
+
+    def execution_options(self, **options):
+        self.options.update(options)
+        return self
 
     def execute(self, _statement):
         return types.SimpleNamespace(scalar=lambda: self.acquired)
@@ -208,8 +213,9 @@ def patch_engine(monkeypatch, lock_acquired=True):
     calls = []
     #
     def connect():
-        calls.append(None)
-        return FakeLockConnection(acquired=lock_acquired if len(calls) == 1 else True)
+        connection = FakeLockConnection(acquired=lock_acquired if not calls else True)
+        calls.append(connection)
+        return connection
     #
     monkeypatch.setattr(reconcile.db, "engine", types.SimpleNamespace(connect=connect), raising=False)
     #
@@ -219,6 +225,16 @@ def patch_engine(monkeypatch, lock_acquired=True):
 class TestReconcileCountersConcurrency:
     """Acceptance criterion 2: a second concurrent apply run must not repair alongside the first."""
 
+    def test_the_lock_connection_holds_no_transaction_while_the_repair_runs(self, monkeypatch):
+        # #7911: an idle transaction on the lock connection is killed by Postgres's
+        # idle_in_transaction_session_timeout during a long repair, so the unlock then fails.
+        instance = build()
+        calls = patch_engine(monkeypatch, lock_acquired=False)
+        #
+        instance.usage_reconcile_counters(period="202609", apply=True)
+        #
+        assert calls[0].options == {"isolation_level": "AUTOCOMMIT"}
+
     def test_a_report_only_run_never_touches_the_lock(self, monkeypatch):
         instance = build()
         calls = patch_engine(monkeypatch, lock_acquired=True)
@@ -227,7 +243,7 @@ class TestReconcileCountersConcurrency:
         result = instance.usage_reconcile_counters(period="202609", apply=False)
         #
         assert result["applied"] is False
-        assert calls == [None]  # only the drift-read connection, never the lock
+        assert len(calls) == 1 and calls[0].options == {}  # only the drift-read connection, never the lock
 
     def test_apply_runs_when_it_wins_the_lock(self, monkeypatch):
         instance = build()
