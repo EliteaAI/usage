@@ -233,7 +233,7 @@ class Method:  # pylint: disable=E1101,R0903,W0201
         if not apply:
             return _reconcile_report(self, period, start, end)
         #
-        with db.engine.connect() as lock_connection:
+        with db.engine.connect().execution_options(isolation_level="AUTOCOMMIT") as lock_connection:  # no idle transaction while held
             if not self.usage_reconcile_lock(lock_connection):
                 log.warning(
                     "usage: reconcile for period %s skipped — another apply run holds the lock",
