@@ -19,7 +19,7 @@ if _API_AVAILABLE:
     from sqlalchemy import asc, case, desc, distinct, func, select
 
     from ...methods import _analytics as an
-    from ...methods import analytics_chats as ac
+    from ...methods import _analytics_chats as ac
     from ...models.usage_event import UsageEvent
 
     _SORT_WHITELIST = frozenset([
