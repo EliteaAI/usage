@@ -26,13 +26,13 @@ from fixtures.usage_event_table import (
     CURRENT_USER_ID, FakeUsageEvent, drop_engine, insert_row, install_engine, load_api_module,
 )
 from usage.methods import _analytics
-from usage.methods import analytics_chats as ac
+from usage.methods import _analytics_chats as ac
 
 
 # ---------------------------------------------------------------------------
 # SQLite compat for array_agg.
 #
-# analytics_chats.py uses func.array_agg(distinct(col)) which PostgreSQL handles natively.
+# _analytics_chats.py uses func.array_agg(distinct(col)) which PostgreSQL handles natively.
 # For tests we register a Python aggregate class so SQLite understands the call and returns
 # a JSON-encoded list. The test engine fixture then parses it back to a Python list.
 # ---------------------------------------------------------------------------
@@ -125,7 +125,7 @@ def engine(monkeypatch):
 
     sa_event.listen(db_engine, "checkout", _on_checkout)
 
-    # analytics_chats.py imports fetch_all / fetch_one / UsageEvent by name at import time,
+    # _analytics_chats.py imports fetch_all / fetch_one / UsageEvent by name at import time,
     # so the _analytics patches from install_engine don't reach them. Re-patch on ac itself.
     monkeypatch.setattr(ac, "UsageEvent", FakeUsageEvent)
 
@@ -156,7 +156,7 @@ def core(monkeypatch):
     """Fake elitea_core RPC that answers conversation metadata requests.
 
     participant_types is intentionally absent from the metadata so that tests for
-    _TYPE_MAP in analytics_chats exercise the SQL-derived fallback path in resolve_chat_meta.
+    _TYPE_MAP in _analytics_chats exercise the SQL-derived fallback path in resolve_chat_meta.
     """
     state = {
         "conversations": {
@@ -222,7 +222,7 @@ def core(monkeypatch):
 @pytest.fixture
 def api(monkeypatch, engine, core):
     modules = types.SimpleNamespace(**{name: load_api_module(monkeypatch, name) for name in API_MODULES})
-    # Make analytics_chat_detail and analytics_chat_runs use the same patched analytics_chats module
+    # Make analytics_chat_detail and analytics_chat_runs use the same patched _analytics_chats module
     for name in API_MODULES:
         mod = getattr(modules, name)
         if hasattr(mod, "ac"):

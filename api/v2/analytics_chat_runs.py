@@ -22,7 +22,7 @@ if _API_AVAILABLE:
 
     from ...methods import _analytics as an
     from ...methods import _skill_analytics as sa
-    from ...methods import analytics_chats as ac
+    from ...methods import _analytics_chats as ac
     from ...models.usage_event import UsageEvent
 
     _SORT_COLUMNS = ("started_at", "user", "total_tokens", "cost", "status")

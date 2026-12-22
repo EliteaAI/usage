@@ -21,7 +21,7 @@ if _API_AVAILABLE:
     from sqlalchemy import Date, cast, distinct, func, select
 
     from ...methods import _analytics as an
-    from ...methods import analytics_chats as ac
+    from ...methods import _analytics_chats as ac
     from ...models.usage_event import UsageEvent
 
     # Normalise root_entity_type values to human-readable participant type labels
