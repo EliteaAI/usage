@@ -1,4 +1,5 @@
 import calendar
+import copy
 import datetime
 import re
 import sys
@@ -15,18 +16,28 @@ OPENAPI_TAG = "usage/usage"
 SCOPE_PROJECT = "project"
 SCOPE_USER = "user"
 
-# Budgets are monthly, so there is no date range to document: the period is implied by
-# "now" and reported back in period_start / period_end.
 SCOPE_PARAM = {
     "name": "scope",
     "in": "query",
     "required": False,
     "schema": {"type": "string", "enum": [SCOPE_PROJECT, SCOPE_USER], "default": SCOPE_PROJECT},
     "description": (
-        "Whose usage to report. 'project' covers the whole project; 'user' covers only "
-        "the calling member's own spend within it."
+        "Whose usage and limit to report. 'project' is the whole project against the "
+        "project limit; 'user' is the caller's own usage in it against their member limit."
     ),
     "example": SCOPE_PROJECT,
+}
+
+PERIOD_PARAM = {
+    "name": "period",
+    "in": "query",
+    "required": False,
+    "schema": {"type": "string", "pattern": r"^\d{4}(0[1-9]|1[0-2])$"},
+    "description": (
+        "Month to report as YYYYMM, not in the future. Defaults to the current UTC month. "
+        "Limits are always today's, also for a past month."
+    ),
+    "example": "202612",
 }
 
 # Amount fields stripped for members who may not see platform cost figures
@@ -704,23 +715,177 @@ def _usage_state(project_id: int, user_id: int, scope: str, is_personal: bool, p
     }
 
 
+def _field(kind, description, **extra):
+    return {"type": kind, "description": description, **extra}
+
+
+_NULLABLE_NUMBER = ["number", "null"]
+
+USAGE_PROPERTIES = {
+    "project_id": _field("integer", "Project reported on."),
+    "user_id": _field(["integer", "null"], "The caller for scope=user, null for scope=project."),
+    "scope": _field("string", "Scope reported on.", enum=[SCOPE_PROJECT, SCOPE_USER]),
+    "monthly_limit": _field(
+        _NULLABLE_NUMBER,
+        "Limit stored for this project or member, in USD. Use effective_limit to compare with "
+        "spend. Absent when can_see_amounts is false.",
+    ),
+    "effective_limit": _field(
+        _NULLABLE_NUMBER,
+        "Limit that applies, in USD, defaults included; null when unlimited. Absent when "
+        "can_see_amounts is false.",
+    ),
+    "limit_source": _field(
+        "string", "Where effective_limit comes from.", enum=["explicit", "default", "unlimited"],
+    ),
+    "currency": _field("string", "Absent when can_see_amounts is false."),
+    "spend": _field(
+        "number", "Spend in the period, in USD. Absent when can_see_amounts is false.",
+    ),
+    "remaining": _field(
+        _NULLABLE_NUMBER,
+        "effective_limit minus spend, never below 0; null when unlimited. Absent when "
+        "can_see_amounts is false.",
+    ),
+    "percent_used": _field(
+        _NULLABLE_NUMBER,
+        "Spend as a percentage of effective_limit, can exceed 100; null when there is no limit "
+        "or it is 0.",
+    ),
+    "warning_pct": _field("number", "percent_used from which the platform warns, when it enforces budgets."),
+    "spend_available": _field(
+        "boolean", "False when usage could not be read: zeros are then not real values.",
+    ),
+    "can_see_amounts": _field("boolean", "Whether the caller receives USD amounts."),
+    "period": _field("string", "Month reported, YYYYMM."),
+    "period_start": _field("string", "First day of the period.", format="date"),
+    "period_end": _field("string", "Last day of the period.", format="date"),
+    "resets_at": _field("string", "When the next period starts, UTC.", format="date-time"),
+    "generated_at": _field("string", "When this response was built, UTC.", format="date-time"),
+    "total_tokens": _field("integer", "Tokens used in the period."),
+    "input_tokens": _field("integer", "Input tokens."),
+    "output_tokens": _field("integer", "Output tokens."),
+    "cache_read_tokens": _field("integer", "Tokens read from the prompt cache."),
+    "cache_creation_tokens": _field("integer", "Tokens written to the prompt cache."),
+    "cache_hit_rate": _field(
+        _NULLABLE_NUMBER, "Percentage of prompt tokens read from the cache; null without any.",
+    ),
+    "api_requests": _field("integer", "Model calls in the period."),
+    "token_mix": _field("object", "Tokens and cost by token type."),
+    "models": _field("array", "Usage per model.", items={"type": "object"}),
+    "daily": _field("array", "Usage per day.", items={"type": "object"}),
+    "by_source": _field(
+        "array", "Usage per source; direct API calls are 'external'.", items={"type": "object"},
+    ),
+    "top_agents": _field("array", "Agents and pipelines by spend.", items={"type": "object"}),
+    "top_agents_by_runs": _field(
+        "array", "Agents and pipelines by runs.", items={"type": "object"},
+    ),
+    "top_skills": _field("array", "Skills by spend.", items={"type": "object"}),
+    "top_skills_by_runs": _field("array", "Skills by runs.", items={"type": "object"}),
+    "monthly_history": _field(
+        "array", "Spend of the months before the period.", items={"type": "object"},
+    ),
+    "available_periods": _field(
+        "array", "Months with data, newest first.", items={"type": "string"},
+    ),
+    "tool_spend": _field(
+        "array", "Paid tools with their own limits, not part of spend.", items={"type": "object"},
+    ),
+}
+
+USAGE_SCHEMA = {
+    "type": "object",
+    "properties": USAGE_PROPERTIES,
+    "required": [name for name in USAGE_PROPERTIES if name not in AMOUNT_FIELDS],
+}
+
+USAGE_EXAMPLE = {
+    "project_id": 1,
+    "user_id": None,
+    "scope": SCOPE_PROJECT,
+    "monthly_limit": 100.0,
+    "effective_limit": 100.0,
+    "limit_source": "explicit",
+    "currency": "USD",
+    "spend": 42.5,
+    "remaining": 57.5,
+    "percent_used": 42.5,
+    "warning_pct": 80,
+    "spend_available": True,
+    "can_see_amounts": True,
+    "period": "202612",
+    "period_start": "2026-12-01",
+    "period_end": "2026-12-31",
+    "resets_at": "2027-01-01T00:00:00+00:00",
+    "generated_at": "2026-12-15T10:00:00+00:00",
+    "total_tokens": 1200000,
+    "input_tokens": 1000000,
+    "output_tokens": 200000,
+    "cache_read_tokens": 0,
+    "cache_creation_tokens": 0,
+    "cache_hit_rate": 0.0,
+    "api_requests": 120,
+    "token_mix": {
+        "input_tokens": 1000000,
+        "output_tokens": 200000,
+        "cached_tokens": 0,
+        "input_tokens_cost": 30.0,
+        "output_tokens_cost": 12.5,
+        "cached_tokens_cost": 0.0,
+    },
+    "models": [
+        {"model": "example-model", "spend": 42.5, "total_tokens": 1200000, "api_requests": 120},
+    ],
+    "daily": [
+        {
+            "date": "2026-12-14",
+            "spend": 42.5,
+            "total_tokens": 1200000,
+            "api_requests": 120,
+            "by_model": {"example-model": 42.5},
+            "by_model_tokens": {"example-model": 1200000},
+            "by_source": {"external": 42.5},
+            "by_source_tokens": {"external": 1200000},
+        },
+    ],
+    "by_source": [{"source": "external", "spend": 42.5, "total_tokens": 1200000}],
+    "top_agents": [],
+    "top_agents_by_runs": [],
+    "top_skills": [],
+    "top_skills_by_runs": [],
+    "monthly_history": [{"period": "202611", "spend": 61.2}],
+    "available_periods": ["202612", "202611"],
+    "tool_spend": [],
+}
+
+# Built by the redaction itself, so the documented member response cannot drift from the real one
+USAGE_EXAMPLE_REDACTED = {**_redact(copy.deepcopy(USAGE_EXAMPLE)), "can_see_amounts": False}
+
+
 class PromptLibAPI(api_tools.APIModeHandler):
     """A project member reads usage for the project or for themselves."""
 
     @register_openapi(
         name="Get Project Usage",
         description=(
-            "Current-period spend against the applicable budget, with the per-day and "
-            "per-model breakdown behind Settings -> Usage. Only calls to platform-shared "
-            "models are counted; models configured with a project's own credentials are "
-            "billed by that provider and never appear here.\n\n"
-            "The period is the current month and is reported back in period_start, "
-            "period_end and resets_at, so no date range is accepted.\n\n"
-            "Members who may not see platform cost figures receive the same payload with "
-            "spend, limits and currency removed and can_see_amounts set to false; "
-            "percentages and token counts are still present.\n\n"
-            "tool_spend lists paid tool features (e.g. web search) with their own spend, "
-            "limit and call count; they never count toward the LLM figures."
+            "Spend against the monthly budget for a project or for the caller, with the "
+            "breakdown behind Settings -> Usage. Only calls to platform-shared models count; "
+            "models configured with a project's own credentials do not.\n\n"
+            "Authenticate with a Bearer personal access token. The project is taken from the "
+            "path, so no X-Project-Id header is needed.\n\n"
+            "A project limit and a member limit can both apply. Where the deployment enforces "
+            "budgets, a model call is refused with 429 when either is reached; otherwise limits "
+            "are informational, and with usage metering off no new spend is recorded. "
+            "scope=project reads the project limit (error code "
+            "project_budget_exceeded), scope=user the caller's member limit "
+            "(member_budget_exceeded); check both to know what is left. A personal project has "
+            "only the project limit.\n\n"
+            "USD amounts are returned to project admins and to the owner of a personal project. "
+            "Other members get the same response without them and with can_see_amounts set to "
+            "false; percent_used and token counts are always present.\n\n"
+            "The response is an aggregation over the whole period: when polling, cache it for "
+            "at least 60 seconds."
         ),
         tags=[OPENAPI_TAG],
         parameters=[
@@ -733,11 +898,37 @@ class PromptLibAPI(api_tools.APIModeHandler):
                 "example": 1,
             },
             SCOPE_PARAM,
+            PERIOD_PARAM,
         ],
         responses={
-            "200": {"description": "Usage and budget state for the requested scope."},
-            "400": {"description": "scope was neither 'project' nor 'user'."},
+            "200": {
+                "description": "Usage and budget state for the requested scope.",
+                "content": {
+                    "application/json": {
+                        "schema": USAGE_SCHEMA,
+                        "examples": {
+                            "with_amounts": {
+                                "summary": "Project admin or personal project owner",
+                                "value": USAGE_EXAMPLE,
+                            },
+                            "without_amounts": {
+                                "summary": "Other project members",
+                                "value": USAGE_EXAMPLE_REDACTED,
+                            },
+                        },
+                    },
+                },
+            },
+            "400": {"description": "Unknown scope, or period is malformed or in the future."},
+            "401": {
+                "description": (
+                    "Invalid or expired token. A request without an Authorization header is "
+                    "redirected to the login page instead."
+                ),
+            },
+            "403": {"description": "No access to this project, or the project is suspended."},
         },
+        available_to_users=True,
     )
     @auth.decorators.check_api(
         {
