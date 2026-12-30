@@ -6,6 +6,7 @@ admin token in manual testing.
 Run standalone: python3 tests/unit/test_usage_helpers.py
 """
 
+import datetime
 import os
 import sys
 import types
@@ -264,6 +265,28 @@ class TestAttachDisplayNames(unittest.TestCase):
 
     def test_empty_rows(self):
         self.assertEqual(usage._attach_display_names([], self._names()), [])
+
+
+class TestTemporaryBudgetSource(unittest.TestCase):
+    """#6603: a raised limit was set for this project, so it must not read as the platform default."""
+
+    def test_sources(self):
+        default_row = {"monthly_limit": None, "enabled": True}
+        for budget, limit, expected in (
+                (dict(default_row, temporary_limit=50.0), 50.0, "explicit"),
+                (dict(default_row, temporary_limit=50.0), 80.0, "default"),
+                (default_row, 30.0, "default"),
+                ({"monthly_limit": 10.0, "enabled": True}, 10.0, "explicit"),
+                ({"monthly_limit": 10.0, "enabled": False, "temporary_limit": 50.0}, None, "unlimited"),
+        ):
+            with self.subTest(budget=budget, limit=limit):
+                self.assertEqual(usage._limit_source(budget, limit), expected)
+
+    def test_only_this_month_is_measured_against_a_temporary_budget(self):
+        now = datetime.datetime(2026, 12, 30, tzinfo=datetime.timezone.utc)
+        for period, expected in ((None, True), ("", True), ("202612", True), ("202611", False)):
+            with self.subTest(period=period):
+                self.assertEqual(usage._is_current_period(period, now), expected)
 
 
 if __name__ == "__main__":

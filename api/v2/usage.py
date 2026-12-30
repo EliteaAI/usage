@@ -541,6 +541,24 @@ def _attach_daily_breakdown(daily: list, breakdown: list):
     return daily
 
 
+def _is_current_period(period, now=None):
+    """True for this UTC month; no period means the current one."""
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    #
+    return not period or str(period) == f"{now:%Y%m}"
+
+
+def _limit_source(budget, limit):
+    """Where the applied limit comes from; a temporary budget counts as set for this project."""
+    if limit is None:
+        return "unlimited"
+    #
+    # An exempt row's stored limit does not apply, so it must not read as explicit
+    is_set = budget.get("monthly_limit") is not None or budget.get("temporary_limit") == limit
+    #
+    return "explicit" if is_set and budget.get("enabled", True) else "default"
+
+
 def _usage_state(project_id: int, user_id: int, scope: str, is_personal: bool, period: str = None):
     """Budget state plus the per-model and per-day breakdown for one scope."""
     rpc = rpc_tools.RpcMixin().rpc
@@ -572,7 +590,10 @@ def _usage_state(project_id: int, user_id: int, scope: str, is_personal: bool, p
         budget = rpc.timeout(5).elitea_core_get_project_budget(project_id=project_id) or {}
         #
         try:
-            limit = rpc.timeout(5).elitea_core_get_effective_project_limit(project_id=project_id)
+            # A temporary budget is for this month only, so a past month is not measured against it
+            limit = rpc.timeout(5).elitea_core_get_effective_project_limit(
+                project_id=project_id, include_temporary=_is_current_period(period),
+            )
         except Exception:  # pylint: disable=W0703
             limit = budget.get("monthly_limit") if budget.get("enabled", True) else None
         #
@@ -677,10 +698,7 @@ def _usage_state(project_id: int, user_id: int, scope: str, is_personal: bool, p
         "scope": scope,
         "monthly_limit": budget.get("monthly_limit"),
         "effective_limit": limit,
-        # An exempt row's stored limit does not apply, so it must not read as explicit
-        "limit_source": "explicit" if (
-            budget.get("monthly_limit") is not None and budget.get("enabled", True)
-        ) else ("default" if limit is not None else "unlimited"),
+        "limit_source": _limit_source(budget, limit),
         "currency": budget.get("currency", "USD"),
         "spend": spent,
         "remaining": None if limit is None else max(0.0, limit - spent),
