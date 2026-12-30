@@ -532,6 +532,39 @@ class TestPrivateChatNames:
 
         assert chats_list(api, monkeypatch)["rows"][0]["chat_name"] == "Code review chat"
 
+    def test_a_private_chat_can_be_opened_by_its_author(self, api, engine, monkeypatch, core):
+        insert(engine)
+        core["conversations"][CONV_1].update(is_private=True, author_id=CURRENT_USER_ID)
+
+        row = chats_list(api, monkeypatch)["rows"][0]
+
+        assert row["can_open"] is True
+
+    def test_a_private_chat_of_someone_else_cannot_be_opened(self, api, engine, monkeypatch, core):
+        insert(engine)
+        core["conversations"][CONV_1].update(is_private=True, author_id=CURRENT_USER_ID + 1)
+
+        row = chats_list(api, monkeypatch)["rows"][0]
+
+        assert row["can_open"] is False
+
+    def test_a_shared_chat_can_be_opened_by_anyone(self, api, engine, monkeypatch, core):
+        insert(engine)
+        core["conversations"][CONV_1].update(is_private=False, author_id=CURRENT_USER_ID + 1)
+
+        row = chats_list(api, monkeypatch)["rows"][0]
+
+        assert row["can_open"] is True
+
+    def test_the_detail_view_lets_the_author_open_a_private_chat(self, api, engine, monkeypatch, core):
+        insert(engine)
+        core["conversations"][CONV_1].update(is_private=True, author_id=CURRENT_USER_ID)
+
+        body, status = detail(api, monkeypatch)
+
+        assert status == 200
+        assert body["can_open"] is True
+
     def test_the_detail_view_masks_it_too(self, api, engine, monkeypatch, core):
         insert(engine)
         core["conversations"][CONV_1].update(is_private=True, author_id=CURRENT_USER_ID + 1)
