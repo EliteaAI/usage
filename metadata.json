@@ -1,6 +1,6 @@
 {
   "name": "usage",
-  "version": "0.92",
+  "version": "0.93",
   "module": "plugins.usage",
   "depends_on": [
     "shared"
