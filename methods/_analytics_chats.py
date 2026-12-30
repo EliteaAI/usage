@@ -139,7 +139,7 @@ def resolve_chat_meta(project_id, rows, conditions=None, requester_id=None):
     Calls elitea_core_usage_entity_meta for the page's conversation UUIDs only.
     UUIDs core does not know come back as is_deleted=True. When core cannot be reached nothing is
     known, so no row is reported deleted: meta_unavailable is set and the name is a placeholder.
-    A private chat's name is shown only to its author (requester_id).
+    A private chat's name is shown, and the chat can be opened, only by its author (requester_id).
     Pass conditions (from chat_base_filters) to also resolve per-conversation model lists.
     """
     uuids = [r["conversation_uuid"] for r in rows if r.get("conversation_uuid")]
@@ -185,7 +185,7 @@ def resolve_chat_meta(project_id, rows, conditions=None, requester_id=None):
             "is_private": is_private,
             "is_deleted": is_deleted,
             "meta_unavailable": meta_unavailable,
-            "can_open": not is_deleted and not meta_unavailable and not is_private,
+            "can_open": not is_deleted and not meta_unavailable and (not is_private or is_author),
             "conversation_id": meta.get("id"),
             "owner_id": meta.get("author_id"),
             "participants": participants,
